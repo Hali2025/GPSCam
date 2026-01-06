@@ -1,11 +1,7 @@
 package com.harry.gpscam.ui
 
 import android.Manifest
-import android.content.ContentValues
 import android.content.pm.PackageManager
-import android.graphics.*
-import android.os.Build
-import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -29,8 +25,11 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.exifinterface.media.ExifInterface
 import com.google.android.gms.location.LocationServices
+import com.harry.gpscam.media.decodeBitmapFromFile
+import com.harry.gpscam.media.drawTimeAndLocationWatermark
+import com.harry.gpscam.media.rotateByExif
+import com.harry.gpscam.media.saveBitmapToGallery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -50,6 +49,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import android.view.OrientationEventListener
 import android.view.Surface
 import androidx.compose.runtime.DisposableEffect
+import android.util.Log
+
+private const val TAG = "CameraScreen"
 
 @Composable
 fun CameraScreen() {
@@ -247,8 +249,7 @@ fun CameraScreen() {
                                 scope.launch {
                                     val (_, msg) = withContext(Dispatchers.IO) {
                                         try {
-                                            val bitmap = BitmapFactory.decodeFile(tmpFile.absolutePath)
-                                                ?: throw IllegalStateException("Decode file failed")
+                                            val bitmap = decodeBitmapFromFile(tmpFile)
 
                                             val rotated = rotateByExif(bitmap, tmpFile)
 
@@ -274,6 +275,7 @@ fun CameraScreen() {
 
                                             true to "Saved with watermark"
                                         } catch (e: Exception) {
+                                            Log.e(TAG, "Save pipeline failed", e)
                                             false to "Save failed: ${e.message}"
                                         } finally {
                                             runCatching { tmpFile.delete() }
@@ -311,87 +313,6 @@ fun CameraScreen() {
                 color = Color.White
             )
         }
-    }
-}
-
-private fun rotateByExif(bitmap: Bitmap, file: File): Bitmap {
-    val exif = ExifInterface(file)
-    val orientation = exif.getAttributeInt(
-        ExifInterface.TAG_ORIENTATION,
-        ExifInterface.ORIENTATION_NORMAL
-    )
-    val degrees = when (orientation) {
-        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-        else -> 0f
-    }
-    if (degrees == 0f) return bitmap
-    val m = Matrix().apply { postRotate(degrees) }
-    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, m, true)
-}
-
-private fun drawTimeAndLocationWatermark(
-    src: Bitmap,
-    location: android.location.Location?,
-    address: String?
-): Bitmap {
-    val out = src.copy(Bitmap.Config.ARGB_8888, true)
-    val canvas = Canvas(out)
-
-    val timeStr = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
-        .format(System.currentTimeMillis())
-
-    val locStr = if (location != null) {
-        String.format(java.util.Locale.US, "Lat: %.6f, Lng: %.6f", location.latitude, location.longitude)
-    } else "Location unavailable"
-
-    val addrStr = address ?: "Address unavailable"
-
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.WHITE
-        textSize = out.width * 0.042f
-        setShadowLayer(6f, 2f, 2f, android.graphics.Color.BLACK)
-    }
-
-    val padding = out.width * 0.04f
-    var y = out.height - padding
-
-    canvas.drawText(addrStr, padding, y, paint)
-    y -= paint.textSize * 1.3f
-    canvas.drawText(locStr, padding, y, paint)
-    y -= paint.textSize * 1.3f
-    canvas.drawText(timeStr, padding, y, paint)
-
-    return out
-}
-
-private fun saveBitmapToGallery(context: android.content.Context, bitmap: Bitmap) {
-    val name = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
-        .format(System.currentTimeMillis())
-
-    val contentValues = ContentValues().apply {
-        put(MediaStore.MediaColumns.DISPLAY_NAME, "GPSCam_$name")
-        put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/GPSCam")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-    }
-
-    val resolver = context.contentResolver
-    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
-        ?: throw IllegalStateException("MediaStore insert failed")
-
-    resolver.openOutputStream(uri).use { out ->
-        if (out == null) throw IllegalStateException("OpenOutputStream failed")
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
-    }
-
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        contentValues.clear()
-        contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
-        resolver.update(uri, contentValues, null, null)
     }
 }
 

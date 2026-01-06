@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.location.Location
@@ -87,17 +88,24 @@ fun saveBitmapToGallery(context: Context, bitmap: Bitmap) {
     }
 
     val resolver = context.contentResolver
-    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
-        ?: throw IllegalStateException("MediaStore insert failed")
+    var uri: Uri? = null
+    try {
+        uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
+            ?: throw IllegalStateException("MediaStore insert failed")
 
-    resolver.openOutputStream(uri).use { out ->
-        if (out == null) throw IllegalStateException("OpenOutputStream failed")
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
-    }
+        resolver.openOutputStream(uri).use { out ->
+            if (out == null) throw IllegalStateException("OpenOutputStream failed")
+            val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            if (!ok) throw IllegalStateException("Bitmap compress failed")
+        }
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        contentValues.clear()
-        contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
-        resolver.update(uri, contentValues, null, null)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            contentValues.clear()
+            contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, contentValues, null, null)
+        }
+    } catch (e: Exception) {
+        uri?.let { runCatching { resolver.delete(it, null, null) } }
+        throw e
     }
 }
